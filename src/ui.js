@@ -27,9 +27,44 @@
     return r ? r.color : '#9e9a8d';
   }
 
+  // Computes a lightweight structural signature of the active tab so we only
+  // rebuild DOM nodes when items/unlocks/levels actually change — NEVER on the
+  // 250ms tick — so button clicks are never dropped mid-press.
+  function tabSignature(state, tab) {
+    if (tab === 'party') {
+      return D.HEROES.map((d) => {
+        const h = state.heroes[d.id];
+        return d.id + ':' + (h.unlocked ? 1 : 0) + ':' + h.level;
+      }).join('|');
+    }
+    if (tab === 'bag') {
+      const eq = ['weapon', 'armor', 'charm'].map((s) => {
+        const it = state.equipped[s];
+        return it ? it.id + ':' + (it.forgeLvl || 0) : '_';
+      }).join(',');
+      const bag = state.bag.map((it) => it.id).join(',');
+      return eq + '|' + bag;
+    }
+    if (tab === 'forge') {
+      const eq = ['weapon', 'armor', 'charm'].map((s) => {
+        const it = state.equipped[s];
+        return it ? it.id + ':' + (it.forgeLvl || 0) : '_';
+      }).join(',');
+      return eq + '|' + state.highestWave + '|' + (state.bag.length >= D.CAPS.BAG_SIZE ? 'full' : 'ok');
+    }
+    if (tab === 'skills') {
+      const u = D.HEROES.map((d) => (state.heroes[d.id].unlocked ? '1' : '0')).join('');
+      const pts = D.HEROES.map((d) => d.skills.map((s) => state.skills[d.id][s.id] || 0).join(',')).join(';');
+      return u + '|' + state.skillPoints + '|' + state.totalSkillPointsEarned + '|' + pts;
+    }
+    return state.prestigeCount + '|' + state.highestWave + '|' + D.RELICS.map((r) => state.relics[r.id] || 0).join(',');
+  }
+
   function createUI(getState, onAction) {
     let activeTab = 'party';
     let drawerOpen = true;
+    let lastSig = '';
+    let lastRenderedTab = '';
 
     const elBiome = document.getElementById('biome-name');
     const elWave = document.getElementById('wave-label');
@@ -45,11 +80,23 @@
     const btnAutoBoss = document.getElementById('btn-auto-boss');
     const btnDrawer = document.getElementById('btn-drawer');
 
+    // Single delegated click listener on the tab body so buttons never lose handlers
+    elTabBody.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-action]');
+      if (!btn || btn.disabled) return;
+      const action = btn.dataset.action;
+      if (action === 'investSkill') {
+        onAction(action, { heroId: btn.dataset.hero, skillId: btn.dataset.skill });
+      } else {
+        onAction(action, btn.dataset.arg);
+      }
+    });
+
     document.querySelectorAll('.tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeTab = btn.dataset.tab;
         document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
-        renderDrawer(getState());
+        renderDrawer(getState(), true);
       });
     });
 
@@ -57,6 +104,7 @@
       drawerOpen = !drawerOpen;
       elDrawer.classList.toggle('collapsed', !drawerOpen);
       btnDrawer.textContent = drawerOpen ? '▼' : '▲';
+      if (drawerOpen) renderDrawer(getState(), true);
     });
 
     btnAutoAdv.addEventListener('click', () => onAction('toggleAutoAdv'));
@@ -76,7 +124,7 @@
       btnAutoBoss.classList.toggle('active', state.autoRetryBoss);
     }
 
-    function renderParty(state) {
+    function buildParty(state) {
       const bonuses = E.getPartyBonuses(state);
       elTabBody.innerHTML = '';
       D.HEROES.forEach((def) => {
@@ -89,26 +137,42 @@
               <div class="card-title">${def.name} <span class="card-sub">(${def.role})</span></div>
               <div class="card-sub">Locked companion · marches in strip</div>
             </div>
-            <button class="mini-btn" ${state.gold < def.unlockCost ? 'disabled' : ''}>Unlock ${fmtNum(def.unlockCost)}g</button>
+            <button class="mini-btn" data-action="unlockHero" data-arg="${def.id}" ${state.gold < def.unlockCost ? 'disabled' : ''}>Unlock ${fmtNum(def.unlockCost)}g</button>
           `;
-          card.querySelector('button').addEventListener('click', () => onAction('unlockHero', def.id));
         } else {
           const st = E.computeHeroStats(state, def, bonuses);
           const cost = E.getHeroUpgradeCost(def, h.level);
           card.innerHTML = `
             <div class="card-col">
               <div class="card-title">${def.name} Lv.${h.level} <span class="card-sub">· ${def.role}</span></div>
-              <div class="card-sub">HP ${fmtNum(h.hp)}/${fmtNum(st.maxHp)} · ATK ${fmtNum(st.atk)} · ${(1 / st.interval).toFixed(2)}/s</div>
+              <div class="card-sub" data-stat="${def.id}">HP ${fmtNum(h.hp)}/${fmtNum(st.maxHp)} · ATK ${fmtNum(st.atk)} · ${(1 / st.interval).toFixed(2)}/s</div>
             </div>
-            <button class="mini-btn" ${state.gold < cost ? 'disabled' : ''}>Lv+ (${fmtNum(cost)}g)</button>
+            <button class="mini-btn" data-action="upgradeHero" data-arg="${def.id}" ${state.gold < cost ? 'disabled' : ''}>Lv+ (${fmtNum(cost)}g)</button>
           `;
-          card.querySelector('button').addEventListener('click', () => onAction('upgradeHero', def.id));
         }
         elTabBody.appendChild(card);
       });
     }
 
-    function renderBag(state) {
+    function patchParty(state) {
+      const bonuses = E.getPartyBonuses(state);
+      D.HEROES.forEach((def) => {
+        const h = state.heroes[def.id];
+        if (!h.unlocked) {
+          const btn = elTabBody.querySelector(`button[data-action="unlockHero"][data-arg="${def.id}"]`);
+          if (btn) btn.disabled = state.gold < def.unlockCost;
+        } else {
+          const st = E.computeHeroStats(state, def, bonuses);
+          const cost = E.getHeroUpgradeCost(def, h.level);
+          const statEl = elTabBody.querySelector(`[data-stat="${def.id}"]`);
+          if (statEl) statEl.textContent = `HP ${fmtNum(h.hp)}/${fmtNum(st.maxHp)} · ATK ${fmtNum(st.atk)} · ${(1 / st.interval).toFixed(2)}/s`;
+          const btn = elTabBody.querySelector(`button[data-action="upgradeHero"][data-arg="${def.id}"]`);
+          if (btn) btn.disabled = state.gold < cost;
+        }
+      });
+    }
+
+    function buildBag(state) {
       elTabBody.innerHTML = '';
       const eq = document.createElement('div');
       eq.className = 'equip-grid';
@@ -148,17 +212,15 @@
             <div class="card-sub">${fmtItemStat(it)}</div>
           </div>
           <div class="row-btns">
-            <button class="mini-btn" data-act="eq">Equip</button>
-            <button class="mini-btn secondary" data-act="sal">+${rDef.timber}T${rDef.shards ? '/' + rDef.shards + 'S' : ''}</button>
+            <button class="mini-btn" data-action="equipItem" data-arg="${it.id}">Equip</button>
+            <button class="mini-btn secondary" data-action="salvageItem" data-arg="${it.id}">+${rDef.timber}T${rDef.shards ? '/' + rDef.shards + 'S' : ''}</button>
           </div>
         `;
-        card.querySelector('[data-act="eq"]').addEventListener('click', () => onAction('equipItem', it.id));
-        card.querySelector('[data-act="sal"]').addEventListener('click', () => onAction('salvageItem', it.id));
         elTabBody.appendChild(card);
       });
     }
 
-    function renderForge(state) {
+    function buildForge(state) {
       elTabBody.innerHTML = '';
       ['weapon', 'armor', 'charm'].forEach((slot) => {
         const it = state.equipped[slot];
@@ -176,9 +238,8 @@
               <div class="card-title">Temper ${it.name} (+${it.forgeLvl || 0} → +${(it.forgeLvl || 0) + 1})</div>
               <div class="card-sub">${cost.timber}T · ${cost.shards}S · ${fmtNum(cost.gold)}g</div>
             </div>
-            <button class="mini-btn" ${can ? '' : 'disabled'}>Temper</button>
+            <button class="mini-btn" data-action="temperEquipped" data-arg="${slot}" ${can ? '' : 'disabled'}>Temper</button>
           `;
-          card.querySelector('button').addEventListener('click', () => onAction('temperEquipped', slot));
         }
         elTabBody.appendChild(card);
       });
@@ -192,16 +253,31 @@
           <div class="card-title">Craft Random Gear (Lv.${state.highestWave})</div>
           <div class="card-sub">${cc.timber}T · ${cc.shards}S · ${fmtNum(cc.gold)}g</div>
         </div>
-        <button class="mini-btn warn" ${canCraft ? '' : 'disabled'}>Craft</button>
+        <button class="mini-btn warn" data-action="craftItem" ${canCraft ? '' : 'disabled'}>Craft</button>
       `;
-      craftCard.querySelector('button').addEventListener('click', () => onAction('craftItem'));
       elTabBody.appendChild(craftCard);
     }
 
-    function renderSkills(state) {
+    function patchForge(state) {
+      ['weapon', 'armor', 'charm'].forEach((slot) => {
+        const btn = elTabBody.querySelector(`button[data-action="temperEquipped"][data-arg="${slot}"]`);
+        const it = state.equipped[slot];
+        if (!btn || !it) return;
+        const cost = E.getTemperCost(it);
+        btn.disabled = !(state.timber >= cost.timber && state.shards >= cost.shards && state.gold >= cost.gold);
+      });
+      const craftBtn = elTabBody.querySelector('button[data-action="craftItem"]');
+      if (craftBtn) {
+        const cc = E.getCraftCost(state.highestWave);
+        craftBtn.disabled = !(state.bag.length < D.CAPS.BAG_SIZE && state.timber >= cc.timber && state.shards >= cc.shards && state.gold >= cc.gold);
+      }
+    }
+
+    function buildSkills(state) {
       elTabBody.innerHTML = '';
       const info = document.createElement('div');
       info.className = 'card-sub';
+      info.dataset.xp = '1';
       const need = E.getXpForNextSp(state.totalSkillPointsEarned);
       info.textContent = `Skill Points: ${state.skillPoints}  |  Next SP: ${state.xp}/${need} XP`;
       elTabBody.appendChild(info);
@@ -221,16 +297,23 @@
               <div><strong>${sk.name}</strong> (${cur}/${sk.maxPts})</div>
               <div class="card-sub">${sk.desc}</div>
             </div>
-            <button class="mini-btn" ${state.skillPoints <= 0 || cur >= sk.maxPts ? 'disabled' : ''}>+1</button>
+            <button class="mini-btn" data-action="investSkill" data-hero="${def.id}" data-skill="${sk.id}" ${state.skillPoints <= 0 || cur >= sk.maxPts ? 'disabled' : ''}>+1</button>
           `;
-          row.querySelector('button').addEventListener('click', () => onAction('investSkill', { heroId: def.id, skillId: sk.id }));
           grp.appendChild(row);
         });
         elTabBody.appendChild(grp);
       });
     }
 
-    function renderCamp(state) {
+    function patchSkills(state) {
+      const info = elTabBody.querySelector('[data-xp="1"]');
+      if (info) {
+        const need = E.getXpForNextSp(state.totalSkillPointsEarned);
+        info.textContent = `Skill Points: ${state.skillPoints}  |  Next SP: ${state.xp}/${need} XP`;
+      }
+    }
+
+    function buildCamp(state) {
       elTabBody.innerHTML = '';
       const pending = E.getPendingEmbers(state.highestWave);
       const canRest = pending >= 1 && state.runTime >= 60;
@@ -242,9 +325,8 @@
           <div class="card-sub">Reach W15+ to earn Embers. Gain now: <strong>+${pending}E</strong></div>
           <div class="card-sub">Resets wave, gold, gear &amp; hero levels. Keeps Embers &amp; Relics.</div>
         </div>
-        <button class="mini-btn warn" ${canRest ? '' : 'disabled'}>Rest +${pending}E</button>
+        <button class="mini-btn warn" data-action="campfireRest" ${canRest ? '' : 'disabled'}>Rest +${pending}E</button>
       `;
-      restCard.querySelector('button').addEventListener('click', () => onAction('campfireRest'));
       elTabBody.appendChild(restCard);
 
       D.RELICS.forEach((rel) => {
@@ -258,28 +340,52 @@
             <div class="card-title">${rel.name} (${lv}/${rel.maxLvl})</div>
             <div class="card-sub">${rel.desc}</div>
           </div>
-          <button class="mini-btn" ${maxed || state.embers < cost ? 'disabled' : ''}>${maxed ? 'MAX' : cost + 'E'}</button>
+          <button class="mini-btn" data-action="buyRelic" data-arg="${rel.id}" ${maxed || state.embers < cost ? 'disabled' : ''}>${maxed ? 'MAX' : cost + 'E'}</button>
         `;
-        card.querySelector('button').addEventListener('click', () => onAction('buyRelic', rel.id));
         elTabBody.appendChild(card);
       });
     }
 
-    function renderDrawer(state) {
+    function patchCamp(state) {
+      const btn = elTabBody.querySelector('button[data-action="campfireRest"]');
+      if (btn) {
+        const pending = E.getPendingEmbers(state.highestWave);
+        btn.disabled = !(pending >= 1 && state.runTime >= 60);
+      }
+      D.RELICS.forEach((rel) => {
+        const rb = elTabBody.querySelector(`button[data-action="buyRelic"][data-arg="${rel.id}"]`);
+        if (!rb) return;
+        const lv = state.relics[rel.id] || 0;
+        rb.disabled = lv >= rel.maxLvl || state.embers < E.getRelicCost(rel, lv);
+      });
+    }
+
+    function renderDrawer(state, force) {
       if (!drawerOpen) return;
-      if (activeTab === 'party') renderParty(state);
-      else if (activeTab === 'bag') renderBag(state);
-      else if (activeTab === 'forge') renderForge(state);
-      else if (activeTab === 'skills') renderSkills(state);
-      else renderCamp(state);
+      const sig = tabSignature(state, activeTab);
+      if (force || activeTab !== lastRenderedTab || sig !== lastSig) {
+        lastRenderedTab = activeTab;
+        lastSig = sig;
+        if (activeTab === 'party') buildParty(state);
+        else if (activeTab === 'bag') buildBag(state);
+        else if (activeTab === 'forge') buildForge(state);
+        else if (activeTab === 'skills') buildSkills(state);
+        else buildCamp(state);
+        return;
+      }
+      // Lightweight in-place patch (never replaces DOM buttons!)
+      if (activeTab === 'party') patchParty(state);
+      else if (activeTab === 'forge') patchForge(state);
+      else if (activeTab === 'skills') patchSkills(state);
+      else if (activeTab === 'camp') patchCamp(state);
     }
 
     return {
       renderTopBar,
       renderDrawer,
-      renderAll(state) {
+      renderAll(state, force) {
         renderTopBar(state);
-        renderDrawer(state);
+        renderDrawer(state, force);
       }
     };
   }
