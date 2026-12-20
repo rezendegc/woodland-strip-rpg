@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Woodland Strip RPG — Balance Sim Runner</title>
+  <style>
+    body { font-family: ui-monospace, Consolas, monospace; background: #26201c; color: #f2e8d5; padding: 16px; }
+    h1 { font-size: 16px; color: #e8b34d; }
+    table { border-collapse: collapse; margin: 12px 0; width: 100%; max-width: 820px; font-size: 12px; }
+    th, td { border: 1px solid #6e5a49; padding: 5px 8px; text-align: left; }
+    th { background: #3e332b; }
+    .pass { color: #8ce08a; font-weight: 700; }
+    .fail { color: #f27c6b; font-weight: 700; }
+    pre { background: #1d1815; padding: 10px; border: 1px solid #4f3a29; overflow-x: auto; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <h1>Woodland Strip RPG — Automated Balance &amp; Exploit Suite</h1>
+  <div id="status">Running 1,000 simulations…</div>
+  <div id="tables"></div>
+  <details>
+    <summary>Raw JSON output</summary>
+    <pre id="out"></pre>
+  </details>
+  <script src="../src/data.js"></script>
+  <script src="../src/engine.js"></script>
+  <script src="sim.js"></script>
+  <script>
+    const result = window.Woodland.Sim.runSuite(250, 45);
+    document.getElementById('status').innerHTML =
+      `Completed <strong>${result.totalSimulations}</strong> simulated runs (${result.horizonMinutes}m horizon) · ` +
+      `Exploit/Regression failures: <span class="${result.exploitFailures === 0 ? 'pass' : 'fail'}">${result.exploitFailures}</span> · ` +
+      `Runtime errors: <span class="${result.errors.length === 0 ? 'pass' : 'fail'}">${result.errors.length}</span>`;
+
+    let html = '<table><tr><th>Archetype</th><th>Runs</th><th>Avg Wave</th><th>p10 / p50 / p90</th><th>Avg Bosses</th><th>W5 (p50)</th><th>W10 (p50)</th><th>W20 (p50)</th></tr>';
+    for (const [name, s] of Object.entries(result.summary)) {
+      const f = (m) => m.p50 === null ? '—' : `${m.p50}m (${m.reachedPct}%)`;
+      html += `<tr><td>${name}</td><td>${s.runs}</td><td>${s.avgWave}</td><td>${s.p10Wave} / ${s.p50Wave} / ${s.p90Wave}</td><td>${s.avgBosses}</td><td>${f(s.milestones.w5)}</td><td>${f(s.milestones.w10)}</td><td>${f(s.milestones.w20)}</td></tr>`;
+    }
+    html += '</table>';
+
+    html += '<table><tr><th>Exploit / Regression Check</th><th>Status</th><th>Detail</th></tr>';
+    for (const t of result.exploits) {
+      html += `<tr><td>${t.name}</td><td class="${t.pass ? 'pass' : 'fail'}">${t.pass ? 'PASS' : 'FAIL'}</td><td>${t.detail}</td></tr>`;
+    }
+    html += '</table>';
+
+    document.getElementById('tables').innerHTML = html;
+    document.getElementById('out').textContent = JSON.stringify(result, null, 2);
+  </script>
+</body>
+</html>

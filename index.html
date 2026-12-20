@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Woodland Strip RPG</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="shell" id="shell">
+    <header class="topbar">
+      <div class="stat-group">
+        <span class="badge biome" id="biome-name">Sunny Meadow</span>
+        <span class="badge wave" id="wave-label">W1</span>
+        <span class="badge gold" id="gold-label">0g</span>
+        <span class="badge mat" id="mat-label">0T · 0S</span>
+        <span class="badge ember" id="ember-label">0E</span>
+      </div>
+      <div class="ctrl-group">
+        <button class="chip-btn active" id="btn-auto-adv" title="Toggle Auto-Advance">Auto</button>
+        <button class="chip-btn active" id="btn-auto-boss" title="Toggle Auto-Retry Boss">Boss↻</button>
+        <button class="chip-btn drawer-toggle" id="btn-drawer" title="Expand / Collapse Drawer">▼</button>
+      </div>
+    </header>
+
+    <section class="strip-wrap">
+      <canvas id="game-canvas" width="640" height="240" aria-label="Woodland Strip RPG combat strip"></canvas>
+      <div class="offline-banner hidden" id="offline-banner">
+        <span id="offline-text"></span>
+        <button class="mini-btn" id="btn-offline-ok">Nice!</button>
+      </div>
+    </section>
+
+    <section class="drawer" id="drawer">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="party">Party</button>
+        <button class="tab" data-tab="bag">Bag <span class="tab-count" id="bag-count">0</span></button>
+        <button class="tab" data-tab="forge">Forge</button>
+        <button class="tab" data-tab="skills">Skills <span class="tab-count accent" id="sp-count">0</span></button>
+        <button class="tab" data-tab="camp">Camp</button>
+      </nav>
+      <div class="tab-body" id="tab-body"></div>
+    </section>
+
+    <footer class="micro-footer">
+      <span id="best-label">Best: W1</span>
+      <span id="chest-hint">Tap glowing chests &amp; tea!</span>
+      <span class="footer-links">
+        <button class="link-btn" id="btn-export" title="Copy save code">Export</button>
+        <button class="link-btn" id="btn-import" title="Load save code">Import</button>
+      </span>
+    </footer>
+  </main>
+
+  <script src="src/data.js"></script>
+  <script src="src/engine.js"></script>
+  <script src="src/sprites.js"></script>
+  <script src="src/renderer.js"></script>
+  <script src="src/ui.js"></script>
+  <script src="src/main.js"></script>
+</body>
+</html>
